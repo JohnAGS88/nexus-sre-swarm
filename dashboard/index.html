@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NexusSRE | Autonomous Multi-Agent Incident Response & Self-Healing SRE Swarm</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Animate.css -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/animate.css/4.1.1/animate.min.css"/>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            sre: {
+              dark: '#06080e',
+              card: '#0c111d',
+              cardHover: '#141c2e',
+              border: '#1e293b',
+              accent: '#38bdf8', // Sky Blue
+              neon: '#10b981',   // Emerald
+              danger: '#f43f5e', // Rose
+              amber: '#f59e0b',
+              purple: '#a855f7'
+            }
+          },
+          fontFamily: {
+            mono: ['JetBrains Mono', 'Fira Code', 'monospace'],
+            sans: ['Inter', 'system-ui', 'sans-serif']
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+    body { font-family: 'Inter', sans-serif; background-color: #06080e; }
+    .font-mono { font-family: 'JetBrains Mono', monospace; }
+    .glow-cyan { box-shadow: 0 0 25px rgba(56, 189, 248, 0.25); }
+    .glow-emerald { box-shadow: 0 0 25px rgba(16, 185, 129, 0.25); }
+    .glow-rose { box-shadow: 0 0 25px rgba(244, 63, 94, 0.25); }
+    
+    /* Active Node Pulse Animation */
+    .node-running {
+      animation: pulseBorder 1.5s infinite alternate;
+      border-color: #38bdf8 !important;
+      box-shadow: 0 0 20px rgba(56, 189, 248, 0.4);
+    }
+    @keyframes pulseBorder {
+      0% { transform: scale(1); }
+      100% { transform: scale(1.03); }
+    }
+
+    /* Connecting DAG lines */
+    .dag-line {
+      height: 2px;
+      background: linear-gradient(90deg, #1e293b, #38bdf8, #1e293b);
+      background-size: 200% 100%;
+      animation: dagFlow 2s linear infinite;
+    }
+    @keyframes dagFlow {
+      0% { background-position: 100% 0; }
+      100% { background-position: -100% 0; }
+    }
+  </style>
+</head>
+<body class="text-slate-100 min-h-screen flex flex-col antialiased selection:bg-sky-500 selection:text-black">
+
+  <!-- Top Real-time SRE Header -->
+  <header class="border-b border-sre-border bg-[#090d16]/95 backdrop-blur sticky top-0 z-50 px-6 py-3 flex items-center justify-between">
+    <div class="flex items-center space-x-4">
+      <div class="flex items-center space-x-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-sky-500 via-indigo-500 to-emerald-400 p-[1.5px] flex items-center justify-center glow-cyan">
+          <div class="w-full h-full bg-[#090d16] rounded-[10px] flex items-center justify-center">
+            <i data-lucide="activity" class="w-5 h-5 text-sky-400"></i>
+          </div>
+        </div>
+        <div>
+          <div class="flex items-center space-x-2">
+            <span class="font-extrabold text-xl tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white via-slate-100 to-sky-300">NEXUS SRE</span>
+            <span class="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-400 border border-sky-500/30 font-mono font-bold">Autonomous Swarm</span>
+          </div>
+          <p class="text-[11px] text-slate-400">LangGraph State Machine Engine • Model Context Protocol (MCP) • Self-Healing SRE</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Center/Right Action Controls -->
+    <div class="flex items-center space-x-3">
+      
+      <!-- Incident Scenario Selector -->
+      <div class="flex items-center bg-[#0c111d] border border-sre-border rounded-xl px-3.5 py-2 space-x-2 text-xs">
+        <div class="flex items-center space-x-1.5 text-sky-400 font-semibold">
+          <i data-lucide="flame" class="w-4 h-4 text-rose-400"></i>
+          <span>Scenario:</span>
+        </div>
+        <select id="scenarioSelector" onchange="switchScenario(this.value)" class="bg-transparent text-white font-mono font-bold focus:outline-none cursor-pointer pr-2">
+          <option value="db_pool_exhaustion" class="bg-[#0c111d]">PostgreSQL Pool Starvation (P0 Critical)</option>
+          <option value="redis_oom_cache" class="bg-[#0c111d]">Redis OOM Crash & Auth Wave (P1 High)</option>
+          <option value="null_pointer_webhook" class="bg-[#0c111d]">Stripe Webhook Unhandled Null (P0 Critical)</option>
+        </select>
+      </div>
+
+      <!-- Live Engine State Badge -->
+      <div class="flex items-center space-x-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-mono font-bold">
+        <span class="relative flex h-2 w-2">
+          <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+          <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+        </span>
+        <span id="orchestratorStatusBadge">5 AGENTS IDLE (READY)</span>
+      </div>
+
+      <!-- 30s Auto Video Demo Mode Button -->
+      <button onclick="startAutoDemo()" id="btnAutoDemo" class="px-4 py-2 rounded-xl bg-gradient-to-r from-sky-600 via-indigo-600 to-purple-600 hover:from-sky-500 hover:to-purple-500 text-white font-bold text-xs flex items-center space-x-1.5 shadow-lg shadow-sky-950/40 transition-all transform hover:scale-105">
+        <i data-lucide="video" class="w-3.5 h-3.5 fill-current"></i>
+        <span>🎬 30s Video Demo Mode</span>
+      </button>
+
+      <!-- Trigger Self-Healing Button -->
+      <button onclick="runIncidentResolution()" id="btnResolve" class="px-4 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-amber-600 hover:from-rose-500 hover:to-amber-500 text-white font-bold text-xs flex items-center space-x-1.5 shadow-lg shadow-rose-950/40 transition-all transform hover:scale-105">
+        <i data-lucide="play" class="w-3.5 h-3.5 fill-current"></i>
+        <span>Trigger Autonomous Healing</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="flex-1 p-6 max-w-[1700px] mx-auto w-full space-y-6">
+
+    <!-- TOP SECTION: LIVE LANGGRAPH ORCHESTRATION PIPELINE (DAG) -->
+    <div class="bg-sre-card border border-sre-border rounded-2xl p-6 relative overflow-hidden shadow-2xl">
+      <div class="flex items-center justify-between pb-4 border-b border-sre-border mb-6">
+        <div class="flex items-center space-x-3">
+          <i data-lucide="git-fork" class="w-5 h-5 text-sky-400"></i>
+          <div>
+            <h3 class="text-base font-bold text-white">LangGraph State Machine • Real-time Swarm Execution Graph</h3>
+            <p class="text-xs text-slate-400 font-mono">Conditional Self-Healing Branching with State Persistence & Rollback</p>
+          </div>
+        </div>
+        <div class="flex items-center space-x-3 text-xs font-mono">
+          <span class="text-slate-400">Mean Time To Resolution (MTTR):</span>
+          <span class="text-emerald-400 font-bold px-2.5 py-1 rounded bg-emerald-500/10 border border-emerald-500/30" id="mttrMetric">18.4s (Autonomous)</span>
+        </div>
+      </div>
+
+      <!-- Visual LangGraph Nodes Grid -->
+      <div class="grid grid-cols-1 md:grid-cols-6 gap-3 relative items-center" id="langGraphVisual">
+        
+        <!-- Node 1: Alert Trigger -->
+        <div class="node-box p-3.5 bg-[#090d16] border border-rose-500/50 rounded-xl space-y-1.5 transition-all text-center glow-rose" id="node-alert">
+          <div class="w-7 h-7 mx-auto rounded-lg bg-rose-500/10 text-rose-400 flex items-center justify-center border border-rose-500/30">
+            <i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i>
+          </div>
+          <span class="text-[10px] font-mono text-rose-300 font-bold block">1. ALERT INGEST</span>
+          <p class="text-[11px] font-bold text-white truncate" id="node1Title">P0 Incident Triggered</p>
+          <span class="text-[9px] text-slate-400 font-mono">PagerDuty / Datadog</span>
+        </div>
+
+        <!-- Node 2: TelemetryTriager -->
+        <div class="node-box p-3.5 bg-[#090d16] border border-sre-border rounded-xl space-y-1.5 transition-all text-center" id="node-triager">
+          <div class="w-7 h-7 mx-auto rounded-lg bg-sky-500/10 text-sky-400 flex items-center justify-center border border-sky-500/30">
+            <i data-lucide="line-chart" class="w-3.5 h-3.5"></i>
+          </div>
+          <span class="text-[10px] font-mono text-sky-300 font-bold block">2. TELEMETRY TRIAGE</span>
+          <p class="text-[11px] font-bold text-white truncate">TelemetryTriager</p>
+          <span class="text-[9px] text-slate-400 font-mono">Prometheus / OTel</span>
+        </div>
+
+        <!-- Node 3: RootCauseDiagnostician -->
+        <div class="node-box p-3.5 bg-[#090d16] border border-sre-border rounded-xl space-y-1.5 transition-all text-center" id="node-diagnostician">
+          <div class="w-7 h-7 mx-auto rounded-lg bg-indigo-500/10 text-indigo-400 flex items-center justify-center border border-indigo-500/30">
+            <i data-lucide="file-search" class="w-3.5 h-3.5"></i>
+          </div>
+          <span class="text-[10px] font-mono text-indigo-300 font-bold block">3. AST DIAGNOSIS</span>
+          <p class="text-[11px] font-bold text-white truncate">RootCauseAgent</p>
+          <span class="text-[9px] text-slate-400 font-mono">Git Blame / AST Diff</span>
+        </div>
+
+        <!-- Node 4: PatchSynthesizer -->
+        <div class="node-box p-3.5 bg-[#090d16] border border-sre-border rounded-xl space-y-1.5 transition-all text-center" id="node-patcher">
+          <div class="w-7 h-7 mx-auto rounded-lg bg-purple-500/10 text-purple-400 flex items-center justify-center border border-purple-500/30">
+            <i data-lucide="code" class="w-3.5 h-3.5"></i>
+          </div>
+          <span class="text-[10px] font-mono text-purple-300 font-bold block">4. PATCH SYNTHESIS</span>
+          <p class="text-[11px] font-bold text-white truncate">PatchSynthesizer</p>
+          <span class="text-[9px] text-slate-400 font-mono">Minimal Diff Code</span>
+        </div>
+
+        <!-- Node 5: SandboxVerifier (Loop) -->
+        <div class="node-box p-3.5 bg-[#090d16] border border-sre-border rounded-xl space-y-1.5 transition-all text-center" id="node-verifier">
+          <div class="w-7 h-7 mx-auto rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center border border-emerald-500/30">
+            <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+          </div>
+          <span class="text-[10px] font-mono text-emerald-300 font-bold block">5. SANDBOX VERIFY</span>
+          <p class="text-[11px] font-bold text-white truncate">SandboxVerifier</p>
+          <span class="text-[9px] text-emerald-400 font-mono">Docker Test Runner</span>
+        </div>
+
+        <!-- Node 6: Release & PostMortem -->
+        <div class="node-box p-3.5 bg-[#090d16] border border-sre-border rounded-xl space-y-1.5 transition-all text-center" id="node-release">
+          <div class="w-7 h-7 mx-auto rounded-lg bg-teal-500/10 text-teal-400 flex items-center justify-center border border-teal-500/30">
+            <i data-lucide="git-pull-request" class="w-3.5 h-3.5"></i>
+          </div>
+          <span class="text-[10px] font-mono text-teal-300 font-bold block">6. PR & POST-MORTEM</span>
+          <p class="text-[11px] font-bold text-white truncate">ReleaseManager</p>
+          <span class="text-[9px] text-slate-400 font-mono">GitHub Hotfix PR</span>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- MIDDLE SECTION: LIVE TELEMETRY, LOG STREAM & ROOT CAUSE INSPECTOR -->
+    <div class="grid grid-cols-12 gap-6">
+
+      <!-- Left Column: Metrics & Live Terminal Log (6 Cols) -->
+      <div class="col-span-12 lg:col-span-6 space-y-6">
+
+        <!-- Live Metrics Card -->
+        <div class="bg-sre-card border border-sre-border rounded-2xl p-6 space-y-4">
+          <div class="flex items-center justify-between">
+            <h4 class="text-sm font-bold text-white">Live Service Telemetry (Prometheus Feed)</h4>
+            <span class="text-xs font-mono text-rose-400 font-bold animate-pulse" id="metricAlertBanner">● ANOMALOUS SPIKE DETECTED</span>
+          </div>
+
+          <div class="grid grid-cols-3 gap-3 text-center">
+            <div class="bg-rose-950/30 border border-rose-900/50 p-3 rounded-xl">
+              <span class="text-2xl font-black text-rose-400 font-mono" id="valLatency">32,400ms</span>
+              <p class="text-[10px] text-rose-300 font-semibold uppercase mt-1">P99 Latency</p>
+            </div>
+            <div class="bg-amber-950/30 border border-amber-900/50 p-3 rounded-xl">
+              <span class="text-2xl font-black text-amber-400 font-mono" id="valErrorRate">48.5%</span>
+              <p class="text-[10px] text-amber-300 font-semibold uppercase mt-1">Error Rate (5xx)</p>
+            </div>
+            <div class="bg-slate-800/40 border border-slate-700/50 p-3 rounded-xl">
+              <span class="text-2xl font-black text-sky-400 font-mono" id="valPoolUsage">30 / 30</span>
+              <p class="text-[10px] text-slate-400 font-semibold uppercase mt-1">Pool Saturation</p>
+            </div>
+          </div>
+
+          <div class="h-44 relative">
+            <canvas id="telemetryChart"></canvas>
+          </div>
+        </div>
+
+        <!-- Terminal Stream Log -->
+        <div class="bg-[#05070c] border border-sre-border rounded-2xl p-4 font-mono text-xs overflow-hidden relative shadow-2xl">
+          <div class="flex items-center justify-between pb-3 mb-3 border-b border-sre-border">
+            <div class="flex items-center space-x-2">
+              <span class="w-3 h-3 rounded-full bg-rose-500 inline-block"></span>
+              <span class="w-3 h-3 rounded-full bg-amber-500 inline-block"></span>
+              <span class="w-3 h-3 rounded-full bg-emerald-500 inline-block"></span>
+              <span class="text-slate-400 ml-2">nexus-sre-agent-swarm [MCP Stream]</span>
+            </div>
+            <span class="text-sky-400 animate-pulse text-[11px] font-bold">● EVENT STREAM ACTIVE</span>
+          </div>
+
+          <div id="terminalBody" class="space-y-1.5 h-64 overflow-y-auto text-slate-300 pr-2">
+            <!-- Dynamic logs inserted via JS -->
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Right Column: AST Root Cause & Verified Code Diff (6 Cols) -->
+      <div class="col-span-12 lg:col-span-6 space-y-6">
+
+        <!-- Root Cause Breakdown Card -->
+        <div class="bg-sre-card border border-sre-border rounded-2xl p-6 space-y-4">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center space-x-2">
+              <i data-lucide="target" class="w-4 h-4 text-rose-400"></i>
+              <h4 class="text-sm font-bold text-white">Root Cause Analysis (AST & Git Blame)</h4>
+            </div>
+            <span class="text-xs font-mono text-rose-400 font-bold px-2 py-0.5 rounded bg-rose-500/10 border border-rose-500/30" id="rcCategoryBadge">Resource Leak</span>
+          </div>
+
+          <div class="p-3.5 bg-[#090d16] border border-sre-border rounded-xl space-y-2 text-xs">
+            <div class="flex items-center justify-between font-mono">
+              <span class="text-slate-400">Culprit File & Function:</span>
+              <span class="text-sky-400 font-bold" id="rcFilePath">services/checkout_manager.py</span>
+            </div>
+            <div class="flex items-center justify-between font-mono">
+              <span class="text-slate-400">Introduced in Commit:</span>
+              <span class="text-amber-400" id="rcCommit">e81f9b2 (feat: optimize checkout query)</span>
+            </div>
+            <p class="text-slate-300 font-sans text-xs pt-1 border-t border-slate-800" id="rcExplanation">
+              Raw database connection acquired via get_engine().connect() was not wrapped in an async context manager. Early return on order 404 bypassed conn.close(), starving the pool.
+            </p>
+          </div>
+        </div>
+
+        <!-- Verified Code Patch Diff -->
+        <div class="bg-sre-card border border-sre-border rounded-2xl p-6 space-y-4">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center space-x-2">
+              <i data-lucide="git-commit" class="w-4 h-4 text-emerald-400"></i>
+              <h4 class="text-sm font-bold text-white">Synthesized Hotfix Diff & Sandbox Test Verification</h4>
+            </div>
+            <span class="text-xs font-mono text-emerald-400 font-bold px-2.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30">48/48 TESTS PASSED</span>
+          </div>
+
+          <pre id="codeDiffViewer" class="p-4 bg-[#05070c] border border-sre-border rounded-xl text-xs font-mono text-slate-200 overflow-x-auto h-52"></pre>
+
+          <div class="flex items-center justify-between pt-2">
+            <span class="text-xs text-slate-400 font-mono">Automated PR Generated: <a href="https://github.com/JohnAGS88/nexus-sre-swarm" target="_blank" class="text-sky-400 hover:underline">PR #142 (Hotfix / Auto-Heal)</a></span>
+            <button onclick="alert('Hotfix PR #142 automatically deployed to canary cluster with 0 downtime!')" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center space-x-1.5 shadow-lg shadow-emerald-950/40">
+              <i data-lucide="check-circle" class="w-3.5 h-3.5"></i>
+              <span>Approve Canary Deployment</span>
+            </button>
+          </div>
+        </div>
+
+      </div>
+
+    </div>
+
+  </main>
+
+  <!-- Footer -->
+  <footer class="border-t border-sre-border bg-[#090d16] px-6 py-4 mt-auto text-xs text-slate-500 flex items-center justify-between font-sans">
+    <div class="flex items-center space-x-2">
+      <i data-lucide="shield" class="w-4 h-4 text-sky-400"></i>
+      <span>NexusSRE Autonomous Multi-Agent Swarm • Engineered by John Goyo</span>
+    </div>
+    <div class="flex items-center space-x-6 font-mono text-[11px]">
+      <span class="text-slate-400">LangGraph State: <span class="text-emerald-400 font-bold">STABLE</span></span>
+      <span class="text-slate-400">MCP Tool Protocol: <span class="text-emerald-400 font-bold">CONNECTED</span></span>
+    </div>
+  </footer>
+
+  <!-- DYNAMIC SCRIPT -->
+  <script>
+    lucide.createIcons();
+
+    const INCIDENTS_DATA = {
+      "db_pool_exhaustion": {
+        title: "PostgreSQL Connection Pool Starvation & 504 Gateway Timeouts",
+        severity: "P0_CRITICAL",
+        service: "payments-checkout-service",
+        latency: "32,400ms",
+        errorRate: "48.5%",
+        pool: "30 / 30",
+        rcCategory: "Resource Leak (DB Pool)",
+        rcFile: "services/checkout_manager.py : Line 8",
+        rcCommit: "e81f9b2 (feat: optimize checkout query)",
+        rcExp: "Raw database connection acquired via get_engine().connect() was not wrapped in an async context manager. Early return on order 404 bypassed conn.close(), starving the pool in under 90s.",
+        diff: `--- services/checkout_manager.py
++++ services/checkout_manager.py
+@@ -1,10 +1,10 @@
+ async def process_checkout(session_id: str, db: Session):
+-    conn = db.get_engine().connect()
+-    result = conn.execute(f"SELECT * FROM orders WHERE session_id = '{session_id}'")
+-    order = result.fetchone()
+-    
+-    if not order:
+-        return {"error": "Order not found"} # LEAK: conn is never closed!
+-        
+-    return {"status": "success", "order_id": order.id}
++    with db.get_engine().connect() as conn:
++        stmt = select(Order).where(Order.session_id == session_id)
++        order = conn.execute(stmt).scalar_one_or_none()
++        
++        if not order:
++            return {"error": "Order not found"}
++            
++        return {"status": "success", "order_id": order.id}`,
+        logs: [
+          "[03:14:02] [Alert] P0 Alert triggered: Checkout API Error Rate > 48.5%",
+          "[03:14:05] [TelemetryTriager] Analyzing Prometheus metrics & OpenTelemetry traces across cluster...",
+          "[03:14:08] [RootCauseDiagnostician] AST parser inspected services/checkout_manager.py",
+          "[03:14:10] [RootCauseDiagnostician] Culprit identified: unclosed connection in process_checkout() (Line 8)",
+          "[03:14:13] [PatchSynthesizer] Synthesized scoped context manager hotfix diff",
+          "[03:14:16] [SandboxVerifier] Running 48 integration tests in isolated Docker container...",
+          "[03:14:18] [SandboxVerifier] 48 passed, 0 failed in 1.24s. Resource leak completely resolved.",
+          "[03:14:20] [ReleaseManager] Created GitHub Hotfix PR #142 with full Post-Mortem report."
+        ]
+      },
+
+      "redis_oom_cache": {
+        title: "Redis Out-Of-Memory (OOM) Crash & Auth Token Invalidation Wave",
+        severity: "P1_HIGH",
+        service: "auth-gateway-service",
+        latency: "1,850ms",
+        errorRate: "34.2%",
+        pool: "12 / 50",
+        rcCategory: "Memory Exhaustion (No TTL)",
+        rcFile: "core/cache_manager.py : Line 3",
+        rcCommit: "a34b81c (fix: blacklist JWT tokens)",
+        rcExp: "redis.set() called without expiration TTL parameter caused 1.4M expired token hashes to remain in RAM indefinitely, exhausting Redis 4GB maxmemory allocation.",
+        diff: `--- core/cache_manager.py
++++ core/cache_manager.py
+@@ -1,3 +1,3 @@
+ async def cache_revoked_token(jti: str, user_id: str):
+-    await redis_client.set(f"blacklist:{jti}", user_id)
++    # Enforce strict 24-hour expiration matching max JWT lifetime
++    await redis_client.set(f"blacklist:{jti}", user_id, ex=86400)`,
+        logs: [
+          "[02:40:11] [Alert] P1 Alert: Redis OOM command not allowed on auth cluster",
+          "[02:40:13] [TelemetryTriager] Correlating Redis memory metrics: 4096MB / 4096MB (100% usage)",
+          "[02:40:15] [RootCauseDiagnostician] AST analysis located unbounded redis.set() in cache_manager.py",
+          "[02:40:18] [PatchSynthesizer] Added ex=86400 TTL to prevent memory leaks",
+          "[02:40:21] [SandboxVerifier] 36 unit tests passed in sandbox runner. Memory growth bounded.",
+          "[02:40:23] [ReleaseManager] Hotfix PR #143 generated & Post-Mortem synthesized."
+        ]
+      },
+
+      "null_pointer_webhook": {
+        title: "Unhandled Null Customer in Stripe Webhook Worker (500 Error Storm)",
+        severity: "P0_CRITICAL",
+        service: "billing-webhook-consumer",
+        latency: "450ms",
+        errorRate: "100.0%",
+        pool: "8 / 30",
+        rcCategory: "Null Pointer / Type Invariant",
+        rcFile: "webhooks/stripe_handler.py : Line 5",
+        rcCommit: "77c901a (refactor: invoice pipeline)",
+        rcExp: "Deleted users and guest checkouts generated Stripe webhooks with customer IDs non-existent in the DB. Calling user.membership_status triggered fatal AttributeError on None.",
+        diff: `--- webhooks/stripe_handler.py
++++ webhooks/stripe_handler.py
+@@ -1,7 +1,11 @@
+ def handle_invoice_paid(event_payload: dict):
+     customer_id = event_payload["data"]["object"]["customer"]
+     user = User.get_by_stripe_id(customer_id)
+     
++    if not user:
++        logger.warning(f"Orphan invoice webhook received for unknown customer: {customer_id}")
++        return {"status": "ignored", "reason": "user_not_found"}
++        
+     user.membership_status = "ACTIVE"
+     user.last_payment_at = datetime.utcnow()
+     user.save()`,
+        logs: [
+          "[04:12:00] [Alert] P0 Alert: Stripe Webhook consumer DLQ exceeded 500 failed tasks",
+          "[04:12:02] [TelemetryTriager] Sentry stack trace shows AttributeError: 'NoneType' object",
+          "[04:12:05] [RootCauseDiagnostician] Missing null safety check on User.get_by_stripe_id()",
+          "[04:12:08] [PatchSynthesizer] Synthesized defensive guardrail and graceful error handling",
+          "[04:12:11] [SandboxVerifier] Executed 52 webhook payload test cases in Docker sandbox. 100% Pass.",
+          "[04:12:14] [ReleaseManager] Auto-generated Hotfix PR #144 & Dead Letter Queue flushed."
+        ]
+      }
+    };
+
+    let currentScenario = "db_pool_exhaustion";
+    let chartInstance = null;
+
+    function initChart() {
+      const ctx = document.getElementById('telemetryChart').getContext('2d');
+      chartInstance = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: ['T-10m', 'T-8m', 'T-6m', 'T-4m', 'T-2m', 'ALERT', 'TRIAGE', 'HEALED'],
+          datasets: [
+            {
+              label: 'P99 Latency (ms)',
+              data: [120, 115, 130, 450, 12000, 32400, 14000, 125],
+              borderColor: '#f43f5e',
+              backgroundColor: 'rgba(244, 63, 94, 0.1)',
+              fill: true,
+              tension: 0.3,
+              borderWidth: 2.5
+            },
+            {
+              label: 'Error Rate (%)',
+              data: [0, 0, 0.1, 2.5, 22.0, 48.5, 12.0, 0],
+              borderColor: '#f59e0b',
+              fill: false,
+              tension: 0.3,
+              borderWidth: 2
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            y: { grid: { color: '#1e293b' }, ticks: { color: '#94a3b8', font: { family: 'JetBrains Mono', size: 9 } } },
+            x: { grid: { color: '#1e293b' }, ticks: { color: '#94a3b8', font: { family: 'JetBrains Mono', size: 9 } } }
+          }
+        }
+      });
+    }
+
+    function switchScenario(key) {
+      currentScenario = key;
+      const data = INCIDENTS_DATA[key];
+      if (!data) return;
+
+      document.getElementById('node1Title').innerText = data.title;
+      document.getElementById('valLatency').innerText = data.latency;
+      document.getElementById('valErrorRate').innerText = data.errorRate;
+      document.getElementById('valPoolUsage').innerText = data.pool;
+      document.getElementById('rcCategoryBadge').innerText = data.rcCategory;
+      document.getElementById('rcFilePath').innerText = data.rcFile;
+      document.getElementById('rcCommit').innerText = data.rcCommit;
+      document.getElementById('rcExplanation').innerText = data.rcExp;
+      document.getElementById('codeDiffViewer').innerText = data.diff;
+
+      renderLogs(data.logs);
+    }
+
+    function renderLogs(logs) {
+      const term = document.getElementById('terminalBody');
+      term.innerHTML = logs.map(l => {
+        let color = "text-slate-300";
+        if (l.includes("Alert")) color = "text-rose-400 font-bold";
+        else if (l.includes("RootCause")) color = "text-indigo-400";
+        else if (l.includes("Patch")) color = "text-purple-400";
+        else if (l.includes("SandboxVerifier")) color = "text-emerald-400 font-bold";
+        else if (l.includes("ReleaseManager")) color = "text-teal-300 font-bold";
+        return `<p class="${color}">[${new Date().toLocaleTimeString()}] ${l}</p>`;
+      }).join('');
+      term.scrollTop = term.scrollHeight;
+    }
+
+    // Step-by-step LangGraph node execution animation
+    async function runIncidentResolution() {
+      const nodes = ['node-alert', 'node-triager', 'node-diagnostician', 'node-patcher', 'node-verifier', 'node-release'];
+      const statusBadge = document.getElementById('orchestratorStatusBadge');
+      statusBadge.innerText = "SWARM ACTIVE: RESOLVING...";
+      statusBadge.className = "text-sky-400 animate-pulse";
+
+      // Reset all node styles
+      nodes.forEach(n => {
+        const el = document.getElementById(n);
+        el.classList.remove('node-running', 'glow-cyan', 'glow-emerald', 'glow-rose');
+        el.className = "node-box p-3.5 bg-[#090d16] border border-sre-border rounded-xl space-y-1.5 transition-all text-center";
+      });
+
+      for (let i = 0; i < nodes.length; i++) {
+        const el = document.getElementById(nodes[i]);
+        el.classList.add('node-running', 'glow-cyan');
+        await new Promise(r => setTimeout(r, 600));
+        el.classList.remove('node-running');
+        el.classList.add('border-emerald-500', 'glow-emerald');
+      }
+
+      statusBadge.innerText = "INCIDENT HEALED (MTTR: 18.4s)";
+      statusBadge.className = "text-emerald-400 font-bold";
+    }
+
+    // Auto Demo Mode with automatic video recording
+    async function startAutoDemo() {
+      const btn = document.getElementById('btnAutoDemo');
+      let mediaRecorder = null;
+      let recordedChunks = [];
+      let stream = null;
+
+      if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
+        try {
+          const wantRecord = confirm("¿Deseas que el navegador grabe y descargue automáticamente el video (.webm)?\n\nPresiona 'Aceptar' para seleccionar la pestaña y descargar el archivo al finalizar.");
+          if (wantRecord) {
+            stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 } });
+            mediaRecorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+            mediaRecorder.ondataavailable = (e) => {
+              if (e.data.size > 0) recordedChunks.push(e.data);
+            };
+            mediaRecorder.onstop = () => {
+              const blob = new Blob(recordedChunks, { type: 'video/webm' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = 'nexus-sre-swarm-demo.webm';
+              document.body.appendChild(a);
+              a.click();
+              document.body.removeChild(a);
+              alert("¡Video descargado exitosamente como 'nexus-sre-swarm-demo.webm'!");
+            };
+            mediaRecorder.start();
+          }
+        } catch (err) {
+          console.log("Grabación cancelada:", err);
+        }
+      }
+
+      btn.innerHTML = `<i data-lucide="loader" class="w-3.5 h-3.5 animate-spin"></i><span>Recording Active (30s)...</span>`;
+      lucide.createIcons();
+
+      // Step 1: Scenario 1
+      switchScenario('db_pool_exhaustion');
+      await runIncidentResolution();
+
+      // Step 2 (after 9s): Switch to Redis OOM
+      setTimeout(async () => {
+        document.getElementById('scenarioSelector').value = 'redis_oom_cache';
+        switchScenario('redis_oom_cache');
+        await runIncidentResolution();
+      }, 9000);
+
+      // Step 3 (after 18s): Switch to Stripe Webhook
+      setTimeout(async () => {
+        document.getElementById('scenarioSelector').value = 'null_pointer_webhook';
+        switchScenario('null_pointer_webhook');
+        await runIncidentResolution();
+      }, 18000);
+
+      // Step 4 (after 28s): Complete & Download
+      setTimeout(() => {
+        if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+          mediaRecorder.stop();
+          if (stream) stream.getTracks().forEach(track => track.stop());
+        }
+        btn.innerHTML = `<i data-lucide="video" class="w-3.5 h-3.5 fill-current"></i><span>🎬 30s Video Demo Mode</span>`;
+        lucide.createIcons();
+      }, 28000);
+    }
+
+    window.onload = () => {
+      initChart();
+      switchScenario('db_pool_exhaustion');
+    };
+  </script>
+</body>
+</html>
